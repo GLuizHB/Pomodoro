@@ -2,6 +2,7 @@ import flet as ft
 import threading
 import time
 import winsound
+from plyer import notification
 
 CONFIG = {
     "pomodoro_min": 25,
@@ -14,7 +15,6 @@ CONFIG = {
     "text_color": "#cdd6f4",
 }
 
-# ── Temas prontos ─────────────────────────────────────────────────
 THEMES = {
     "🌙 Catppuccin": {
         "bg_color": "#1e1e2e",
@@ -62,6 +62,76 @@ THEMES = {
 
 PHASES = ["FOCO", "PAUSA CURTA", "PAUSA LONGA"]
 
+NOTIFY_MESSAGES = {
+    "FOCO":        ("🍅 Foco concluído!",     "Hora de descansar. Você merece!"),
+    "PAUSA CURTA": ("☕ Pausa curta acabou!", "Bora focar de novo!"),
+    "PAUSA LONGA": ("🌙 Pausa longa acabou!", "Novo ciclo começando. Vamos lá!"),
+}
+
+def send_notification(phase):
+    title, message = NOTIFY_MESSAGES.get(phase, ("Pomodoro", "Fase concluída!"))
+    threading.Thread(
+        target=lambda: notification.notify(
+            title=title,
+            message=message,
+            app_name="Pomodoro 🍅",
+            timeout=5,
+        ),
+        daemon=True,
+    ).start()
+
+# ── Texto com contorno simulado via Stack ─────────────────────────
+def make_outlined_text(value, size, color,
+                       weight=ft.FontWeight.NORMAL,
+                       text_align=ft.TextAlign.CENTER,
+                       opacity=1.0,
+                       stroke=2):
+    """
+    Retorna (stack_widget, lista_de_sombras, texto_principal).
+    As sombras são os textos pretos deslocados nas 8 direções.
+    """
+    offsets = [
+        (-stroke, -stroke), (0, -stroke), (stroke, -stroke),
+        (-stroke,  0),                    (stroke,  0),
+        (-stroke,  stroke), (0,  stroke), (stroke,  stroke),
+    ]
+    shadows = []
+    layers  = []
+    for dx, dy in offsets:
+        t = ft.Text(
+            value=value,
+            size=size,
+            weight=weight,
+            color="#000000",
+            text_align=text_align,
+            opacity=0.85,
+        )
+        shadows.append(t)
+        layers.append(
+            ft.Container(
+                content=t,
+                padding=ft.Padding(left=dx + stroke, top=dy + stroke,
+                                   right=0, bottom=0),
+            )
+        )
+
+    main = ft.Text(
+        value=value,
+        size=size,
+        weight=weight,
+        color=color,
+        text_align=text_align,
+        opacity=opacity,
+    )
+    layers.append(ft.Container(
+        content=main,
+        padding=ft.Padding(left=stroke, top=stroke, right=0, bottom=0),
+    ))
+
+    stack = ft.Stack(controls=layers)
+    return stack, shadows, main
+
+
 def main(page: ft.Page):
     page.title = "Pomodoro 🍅"
     page.padding = 0
@@ -88,6 +158,7 @@ def main(page: ft.Page):
         "thread": None,
         "focus_count": 0,
         "phase": "FOCO",
+        "started": False,
     }
 
     def get_phase_seconds(phase):
@@ -116,14 +187,50 @@ def main(page: ft.Page):
         else:
             return "FOCO"
 
-    # ── Lógica ───────────────────────────────────────────────────
     def format_time(seconds):
         m, s = divmod(seconds, 60)
         return f"{m:02d}:{s:02d}"
 
+    def set_text(main, shadows, value):
+        """Atualiza o texto principal e todas as sombras."""
+        main.value = value
+        for s in shadows:
+            s.value = value
+
+    def set_color(main, color):
+        main.color = color
+
+    # ── Textos com contorno ───────────────────────────────────────
+    timer_stack, timer_shadows, timer_text = make_outlined_text(
+        format_time(state["remaining"]), 80, CONFIG["text_color"],
+        weight=ft.FontWeight.BOLD, stroke=2,
+    )
+    label_stack, label_shadows, label_text = make_outlined_text(
+        "FOCO", 16, CONFIG["text_color"],
+        weight=ft.FontWeight.W_500, opacity=0.9, stroke=1,
+    )
+    cycle_stack, cycle_shadows, cycle_text = make_outlined_text(
+        "Ciclo 1", 13, CONFIG["text_color"],
+        opacity=0.8, stroke=1,
+    )
+
+    # ── Barra de progresso ────────────────────────────────────────
+    fill_bar = ft.Container(
+        bgcolor=CONFIG["fill_color_focus"],
+        height=0,
+        border_radius=ft.BorderRadius(
+            top_left=16, top_right=16,
+            bottom_left=0, bottom_right=0,
+        ),
+        animate=ft.Animation(duration=980, curve=ft.AnimationCurve.EASE_IN_OUT),
+        animate_opacity=ft.Animation(duration=500, curve=ft.AnimationCurve.EASE_IN_OUT),
+    )
+
+    # ── Lógica ───────────────────────────────────────────────────
     def apply_theme(theme: dict):
         CONFIG.update(theme)
         state["running"] = False
+        state["started"] = False
         state["phase"] = "FOCO"
         state["focus_count"] = 0
         state["remaining"] = get_phase_seconds("FOCO")
@@ -131,13 +238,14 @@ def main(page: ft.Page):
         page.bgcolor            = CONFIG["bg_color"]
         fill_bar.bgcolor        = CONFIG["fill_color_focus"]
         fill_bar.height         = 0
-        timer_text.color        = CONFIG["text_color"]
-        timer_text.value        = format_time(state["remaining"])
-        label_text.color        = CONFIG["text_color"]
-        label_text.value        = "FOCO"
-        cycle_text.color        = CONFIG["text_color"]
-        cycle_text.value        = "Ciclo 1"
         settings_btn.icon_color = CONFIG["text_color"]
+
+        set_color(timer_text, CONFIG["text_color"])
+        set_text(timer_text, timer_shadows, format_time(state["remaining"]))
+        set_color(label_text, CONFIG["text_color"])
+        set_text(label_text, label_shadows, "FOCO")
+        set_color(cycle_text, CONFIG["text_color"])
+        set_text(cycle_text, cycle_shadows, "Ciclo 1")
 
         new_style = make_btn_style()
         btn_start.style = new_style
@@ -156,20 +264,33 @@ def main(page: ft.Page):
 
         fill_bar.height = progress * (page.height or 800)
         fill_bar.bgcolor = get_phase_color(phase)
-        timer_text.value = format_time(state["remaining"])
+        set_text(timer_text, timer_shadows, format_time(state["remaining"]))
         page.update()
 
     def start_phase(phase):
         state["phase"] = phase
         state["remaining"] = get_phase_seconds(phase)
         state["running"] = True
+        state["started"] = True
 
-        label_text.value = phase
+        set_text(label_text, label_shadows, phase)
         fill_bar.height = 0
         fill_bar.bgcolor = get_phase_color(phase)
-        cycle_text.value = f"Ciclo {state['focus_count'] + (1 if phase == 'FOCO' else 0)}"
+        cycle_val = f"Ciclo {state['focus_count'] + (1 if phase == 'FOCO' else 0)}"
+        set_text(cycle_text, cycle_shadows, cycle_val)
         btn_start.visible = False
         btn_pause.visible = True
+        page.update()
+
+        state["thread"] = threading.Thread(target=tick, daemon=True)
+        state["thread"].start()
+
+    def resume_phase():
+        state["running"] = True
+        state["started"] = True
+        btn_start.visible = False
+        btn_pause.visible = True
+        set_text(label_text, label_shadows, state["phase"])
         page.update()
 
         state["thread"] = threading.Thread(target=tick, daemon=True)
@@ -182,8 +303,11 @@ def main(page: ft.Page):
             update_ui()
 
         if state["remaining"] == 0 and state["running"]:
+            completed_phase = state["phase"]
             state["running"] = False
+            state["started"] = False
             play_timer_end()
+            send_notification(completed_phase)
             time.sleep(1)
             phase = next_phase()
             start_phase(phase)
@@ -191,29 +315,33 @@ def main(page: ft.Page):
     def on_start(e):
         if not state["running"]:
             play_click()
-            start_phase(state["phase"])
+            if state["started"]:
+                resume_phase()
+            else:
+                start_phase(state["phase"])
 
     def on_pause(e):
         play_click()
         state["running"] = False
         btn_start.visible = True
         btn_pause.visible = False
-        label_text.value = f"{state['phase']} — PAUSADO"
+        set_text(label_text, label_shadows, f"{state['phase']} — PAUSADO")
         page.update()
 
     def on_reset(e):
         play_click()
         state["running"] = False
+        state["started"] = False
         state["phase"] = "FOCO"
         state["focus_count"] = 0
         state["remaining"] = get_phase_seconds("FOCO")
         btn_start.visible = True
         btn_pause.visible = False
-        label_text.value = "FOCO"
+        set_text(label_text, label_shadows, "FOCO")
         fill_bar.height = 0
         fill_bar.bgcolor = CONFIG["fill_color_focus"]
-        cycle_text.value = "Ciclo 1"
-        timer_text.value = format_time(state["remaining"])
+        set_text(cycle_text, cycle_shadows, "Ciclo 1")
+        set_text(timer_text, timer_shadows, format_time(state["remaining"]))
         page.update()
 
     # ── Botões ────────────────────────────────────────────────────
@@ -233,50 +361,6 @@ def main(page: ft.Page):
         [btn_start, btn_pause, btn_reset],
         alignment=ft.MainAxisAlignment.CENTER,
         spacing=12,
-    )
-
-    # ── Textos ────────────────────────────────────────────────────
-    timer_text = ft.Text(
-        value=format_time(state["remaining"]),
-        size=80,
-        weight=ft.FontWeight.BOLD,
-        color=CONFIG["text_color"],
-        text_align=ft.TextAlign.CENTER,
-    )
-
-    label_text = ft.Text(
-        value="FOCO",
-        size=16,
-        color=CONFIG["text_color"],
-        opacity=0.6,
-        text_align=ft.TextAlign.CENTER,
-        weight=ft.FontWeight.W_500,
-    )
-
-    cycle_text = ft.Text(
-        value="Ciclo 1",
-        size=13,
-        color=CONFIG["text_color"],
-        opacity=0.4,
-        text_align=ft.TextAlign.CENTER,
-    )
-
-    # ── Barra de progresso ────────────────────────────────────────
-    fill_bar = ft.Container(
-        bgcolor=CONFIG["fill_color_focus"],
-        height=0,
-        border_radius=ft.BorderRadius(
-            top_left=16, top_right=16,
-            bottom_left=0, bottom_right=0,
-        ),
-        animate=ft.Animation(
-            duration=980,
-            curve=ft.AnimationCurve.EASE_IN_OUT,
-        ),
-        animate_opacity=ft.Animation(
-            duration=500,
-            curve=ft.AnimationCurve.EASE_IN_OUT,
-        ),
     )
 
     # ── Menu de personalização ────────────────────────────────────
@@ -302,9 +386,9 @@ def main(page: ft.Page):
             on_reset(None)
 
             page.bgcolor            = CONFIG["bg_color"]
-            timer_text.color        = CONFIG["text_color"]
-            label_text.color        = CONFIG["text_color"]
-            cycle_text.color        = CONFIG["text_color"]
+            set_color(timer_text, CONFIG["text_color"])
+            set_color(label_text, CONFIG["text_color"])
+            set_color(cycle_text, CONFIG["text_color"])
             settings_btn.icon_color = CONFIG["text_color"]
 
             new_style = make_btn_style()
@@ -320,7 +404,6 @@ def main(page: ft.Page):
             apply_theme(THEMES[theme_name])
             page.close(dlg)
 
-        # ── Botões de tema usando Container ──────────────────────
         theme_buttons = ft.Column(
             [
                 ft.Container(
@@ -409,7 +492,8 @@ def main(page: ft.Page):
             ),
             ft.Container(expand=True),
             ft.Column(
-                [cycle_text, label_text, timer_text, ft.Container(height=20), buttons],
+                [cycle_stack, label_stack, timer_stack,
+                 ft.Container(height=20), buttons],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=4,
                 tight=True,

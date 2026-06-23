@@ -1,0 +1,34 @@
+# Ambientes Virtuais (Essencial ignorar, pois são muito pesados)
+venv/
+.venv/
+env/
+ENV/
+bin/
+include/
+lib/
+share/
+
+# Arquivos compilados do Python e cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+
+# Arquivos de configuração de IDEs (VS Code, PyCharm, etc.)
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+
+# Arquivos de sistema operacional (como miniaturas de pastas)
+.DS_Store
+Thumbs.db
+
+# Arquivos de variáveis de ambiente / Segredos (NUNCA envie senhas para o Git)
+.env
+.env.local
+.secret
